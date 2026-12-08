@@ -1,0 +1,14 @@
+{
+  "name": "torneos-voley",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "npm --workspace @torneos/web run dev",
+    "build": "npm --workspace @torneos/web run build",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "check:supabase": "node scripts/check-supabase-schema.mjs"
+  }
+}
