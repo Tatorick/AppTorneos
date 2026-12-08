@@ -1,0 +1,54 @@
+{
+  "app": {
+    "brand": "cancha.",
+    "tagline": "GESTIÓN DE TORNEOS",
+    "loading": "Preparando tu espacio…"
+  },
+  "tabs": {
+    "summary": "Resumen",
+    "teams": "Equipos",
+    "phases": "Fases y sorteo",
+    "schedule": "Calendario",
+    "scoring": "Mesa de control",
+    "standings": "Tablas y llaves",
+    "awards": "Premios",
+    "exports": "Exportar",
+    "audit": "Auditoría",
+    "settings": "Ajustes"
+  },
+  "statuses": {
+    "draft": "Borrador",
+    "registration": "Inscripciones",
+    "scheduled": "Programado",
+    "in_progress": "En juego",
+    "finished": "Finalizado",
+    "archived": "Archivado"
+  },
+  "registrationStatuses": {
+    "draft": "Borrador",
+    "submitted": "Enviada",
+    "under_review": "En revisión",
+    "confirmed": "Confirmada",
+    "rejected": "Rechazada",
+    "waitlist": "Lista de espera",
+    "withdrawn": "Retirada"
+  },
+  "positions": {
+    "setter": "Armadora",
+    "outside": "Punta",
+    "opposite": "Opuesta",
+    "middle": "Central",
+    "libero": "Líbero",
+    "mvp": "MVP"
+  },
+  "tiebreakers": {
+    "match_points": "Puntos de partido",
+    "matches_won": "Partidos ganados",
+    "set_ratio": "Cociente de sets",
+    "point_ratio": "Cociente de puntos",
+    "head_to_head": "Resultado directo",
+    "set_diff": "Diferencia de sets",
+    "point_diff": "Diferencia de puntos",
+    "draw": "Sorteo"
+  }
+}

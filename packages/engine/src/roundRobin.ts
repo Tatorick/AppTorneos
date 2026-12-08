@@ -4,8 +4,12 @@ export interface RoundRobinMatch<T> {
   away: T;
 }
 
-/** Builds a single round robin. For an odd number of entrants, one team rests each round. */
-export function roundRobin<T>(entrants: readonly T[]): RoundRobinMatch<T>[] {
+export interface RoundRobinOptions {
+  doubleRound?: boolean;
+}
+
+/** Builds a single or double round robin. For an odd number of entrants, one team rests each round. */
+export function roundRobin<T>(entrants: readonly T[], options: RoundRobinOptions = {}): RoundRobinMatch<T>[] {
   if (entrants.length < 2) return [];
 
   const rotation: Array<T | null> = [...entrants];
@@ -29,6 +33,13 @@ export function roundRobin<T>(entrants: readonly T[]): RoundRobinMatch<T>[] {
     const moving = rotation.slice(1);
     moving.unshift(moving.pop()!);
     rotation.splice(0, rotation.length, fixed, ...moving);
+  }
+
+  if (options.doubleRound) {
+    const firstLeg = [...matches];
+    for (const match of firstLeg) {
+      matches.push({ round: match.round + rounds, home: match.away, away: match.home });
+    }
   }
 
   return matches;

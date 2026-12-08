@@ -29,8 +29,13 @@ export function validateSet(score: SetScore, target: number, rules: Pick<Ruleset
 
   // Under a configured hard cap, reaching the cap ends the set even if the lead is one point.
   const winsAtCap = rules.pointCap !== null && high === rules.pointCap;
-  if (!winsAtCap && high - low < rules.winBy) {
-    return { valid: false, reason: `Se debe ganar por al menos ${rules.winBy} puntos.` };
+  if (!winsAtCap) {
+    if (high === target && high - low < rules.winBy) {
+      return { valid: false, reason: `Se debe ganar por al menos ${rules.winBy} puntos.` };
+    }
+    if (high > target && high - low !== rules.winBy) {
+      return { valid: false, reason: `Al superar ${target} puntos, el set termina exactamente con diferencia de ${rules.winBy}.` };
+    }
   }
 
   return { valid: true, winner: home > away ? "home" : "away" };

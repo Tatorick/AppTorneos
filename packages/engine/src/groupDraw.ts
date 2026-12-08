@@ -2,7 +2,9 @@ export interface GroupDrawEntrant {
   id: string;
   name: string;
   club?: string | null;
+  country?: string | null;
   strength?: number | null;
+  seed?: number | null;
 }
 
 export interface DrawnGroup {
@@ -18,10 +20,17 @@ export interface ClubConflict {
   teamIds: string[];
 }
 
+export interface GroupDrawOptions {
+  attempts?: number;
+  separateClubs?: boolean;
+  separateCountries?: boolean;
+}
+
 export interface GroupDrawResult {
   seed: number;
   groups: DrawnGroup[];
   clubConflicts: ClubConflict[];
+  countryConflicts?: ClubConflict[];
   equityIndex: number;
 }
 
@@ -56,19 +65,19 @@ function shuffled<T>(values: readonly T[], random: () => number): T[] {
   return result;
 }
 
-function conflictsFor(groups: readonly DrawnGroup[]): ClubConflict[] {
+function fieldConflictsFor(groups: readonly DrawnGroup[], selector: (team: GroupDrawEntrant) => string | null | undefined): ClubConflict[] {
   const conflicts: ClubConflict[] = [];
   for (const group of groups) {
-    const teamsByClub = new Map<string, GroupDrawEntrant[]>();
+    const teamsByValue = new Map<string, GroupDrawEntrant[]>();
     for (const team of group.teams) {
-      const club = team.club?.trim().toLocaleLowerCase();
-      if (!club) continue;
-      const bucket = teamsByClub.get(club) ?? [];
+      const value = selector(team)?.trim().toLocaleLowerCase();
+      if (!value) continue;
+      const bucket = teamsByValue.get(value) ?? [];
       bucket.push(team);
-      teamsByClub.set(club, bucket);
+      teamsByValue.set(value, bucket);
     }
-    for (const [club, teams] of teamsByClub) {
-      if (teams.length > 1) conflicts.push({ club, groupName: group.name, teamIds: teams.map((team) => team.id) });
+    for (const [value, teams] of teamsByValue) {
+      if (teams.length > 1) conflicts.push({ club: value, groupName: group.name, teamIds: teams.map((team) => team.id) });
     }
   }
   return conflicts;
@@ -81,18 +90,20 @@ function equity(groups: readonly DrawnGroup[]): number {
   return Math.max(0, Math.round(100 - (deviation / 2) * 100));
 }
 
-/** Distributes teams by strength, then tries seeded randomized layouts that keep clubs apart. */
+/** Distributes teams by strength (and optional top seeds), keeping clubs/countries apart. */
 export function balanceTeamsIntoGroups(
   entrants: readonly GroupDrawEntrant[],
   groupCount: number,
   seed: number,
-  options: { attempts?: number } = {},
+  options: GroupDrawOptions = {},
 ): GroupDrawResult {
   if (!Number.isInteger(groupCount) || groupCount < 2 || groupCount > entrants.length) {
     throw new Error("La cantidad de grupos debe estar entre 2 y el número de equipos.");
   }
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error("La semilla debe ser un entero de 32 bits sin signo.");
 
+  const separateClubs = options.separateClubs ?? true;
+  const separateCountries = options.separateCountries ?? false;
   const ids = new Set<string>();
   const normalized = entrants.map((entrant) => {
     if (!entrant.id.trim() || !entrant.name.trim()) throw new Error("Cada equipo debe tener ID y nombre.");
@@ -105,6 +116,7 @@ export function balanceTeamsIntoGroups(
     return { ...entrant, strength };
   });
 
+  // Put larger group sizes first so smaller groups complete earlier and skip the weakest pot.
   const sizes = Array.from({ length: groupCount }, (_, index) =>
     Math.floor(normalized.length / groupCount) + (index < normalized.length % groupCount ? 1 : 0),
   );
@@ -112,19 +124,49 @@ export function balanceTeamsIntoGroups(
   let best: GroupDrawResult | undefined;
   let bestScore = Number.POSITIVE_INFINITY;
 
+  const seededTeams = normalized
+    .filter((team) => team.seed !== undefined && team.seed !== null)
+    .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0));
+  const seededIds = new Set(seededTeams.map((team) => team.id));
+  const unseededTeams = normalized.filter((team) => !seededIds.has(team.id));
+
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const random = makeRandom((seed + Math.imul(attempt, 0x9e3779b1)) >>> 0);
     const groups: DrawnGroup[] = sizes.map((_, index) => ({ name: groupName(index), teams: [], totalStrength: 0, averageStrength: 0 }));
-    const levels = [5, 4, 3, 2, 1];
 
+    // Place seeded teams across distinct groups first (snake order).
+    seededTeams.forEach((team, idx) => {
+      const cycle = Math.floor(idx / groupCount);
+      const offset = idx % groupCount;
+      const targetIndex = cycle % 2 === 0 ? offset : groupCount - 1 - offset;
+      const group = groups[targetIndex];
+      if (group.teams.length < sizes[targetIndex]) {
+        group.teams.push(team);
+        group.totalStrength += team.strength;
+      }
+    });
+
+    const levels = [5, 4, 3, 2, 1];
     for (const level of levels) {
-      const bucket = shuffled(normalized.filter((team) => team.strength === level), random);
+      const bucket = shuffled(unseededTeams.filter((team) => team.strength === level), random);
       for (const team of bucket) {
-        const teamClub = team.club?.trim().toLocaleLowerCase() || null;
-        const eligible = groups.map((group, index) => ({ group, index }))
-          .filter(({ group, index }) => group.teams.length < sizes[index])
-          .filter(({ group }) => !teamClub || !group.teams.some((other) => other.club?.trim().toLocaleLowerCase() === teamClub));
-        const candidates = eligible.length ? eligible : groups.map((group, index) => ({ group, index })).filter(({ group, index }) => group.teams.length < sizes[index]);
+        const teamClub = separateClubs ? team.club?.trim().toLocaleLowerCase() || null : null;
+        const teamCountry = separateCountries ? team.country?.trim().toLocaleLowerCase() || null : null;
+
+        const openSlots = groups
+          .map((group, index) => ({ group, index }))
+          .filter(({ group, index }) => group.teams.length < sizes[index]);
+
+        const noClubConflict = openSlots.filter(
+          ({ group }) => !teamClub || !group.teams.some((other) => other.club?.trim().toLocaleLowerCase() === teamClub),
+        );
+        const afterClub = noClubConflict.length ? noClubConflict : openSlots;
+
+        const noCountryConflict = afterClub.filter(
+          ({ group }) => !teamCountry || !group.teams.some((other) => other.country?.trim().toLocaleLowerCase() === teamCountry),
+        );
+        const candidates = noCountryConflict.length ? noCountryConflict : afterClub;
+
         const bestGroupLevel = Math.min(...candidates.map(({ group }) => group.teams.reduce((count, other) => count + (other.strength === level ? 1 : 0), 0)));
         const levelBalanced = candidates.filter(({ group }) => group.teams.reduce((count, other) => count + (other.strength === level ? 1 : 0), 0) === bestGroupLevel);
         const lowestTotal = Math.min(...levelBalanced.map(({ group }) => group.totalStrength));
@@ -136,14 +178,24 @@ export function balanceTeamsIntoGroups(
     }
 
     for (const group of groups) group.averageStrength = group.totalStrength / group.teams.length;
-    const conflicts = conflictsFor(groups);
+    const conflicts = separateClubs ? fieldConflictsFor(groups, (team) => team.club) : [];
+    const countryConflicts = separateCountries ? fieldConflictsFor(groups, (team) => team.country) : [];
     const index = equity(groups);
-    const score = conflicts.reduce((sum, conflict) => sum + conflict.teamIds.length - 1, 0) * 1000 + (100 - index);
+    const conflictPenalty =
+      conflicts.reduce((sum, conflict) => sum + conflict.teamIds.length - 1, 0) * 1000 +
+      countryConflicts.reduce((sum, conflict) => sum + conflict.teamIds.length - 1, 0) * 500;
+    const score = conflictPenalty + (100 - index);
     if (score < bestScore) {
       bestScore = score;
-      best = { seed, groups, clubConflicts: conflicts, equityIndex: index };
+      best = {
+        seed,
+        groups,
+        clubConflicts: conflicts,
+        ...(separateCountries ? { countryConflicts } : {}),
+        equityIndex: index,
+      };
     }
-    if (conflicts.length === 0 && index === 100) break;
+    if (conflicts.length === 0 && countryConflicts.length === 0 && index === 100) break;
   }
 
   return best!;

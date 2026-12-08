@@ -19,6 +19,8 @@ export interface MatchPoints {
   walkoverLoss: number;
 }
 
+export type DisqualificationPolicy = "keep_previous" | "void_all";
+
 export interface Ruleset {
   name: string;
   bestOf: 1 | 3 | 5;
@@ -31,6 +33,7 @@ export interface Ruleset {
   tiebreakers: TieBreaker[];
   matchDurationMin: number;
   restBetweenMatchesMin: number;
+  disqualificationPolicy?: DisqualificationPolicy;
 }
 
 export const CLASSIFICATORY_BEST_OF_THREE: Ruleset = {
@@ -51,19 +54,50 @@ export const CLASSIFICATORY_BEST_OF_THREE: Ruleset = {
   tiebreakers: ["match_points", "set_ratio", "point_ratio", "head_to_head", "draw"],
   matchDurationMin: 40,
   restBetweenMatchesMin: 30,
+  disqualificationPolicy: "keep_previous",
+};
+
+export const REDUCED_BEST_OF_THREE: Ruleset = {
+  ...CLASSIFICATORY_BEST_OF_THREE,
+  name: "Clasificatorio reducido (20 pts)",
+  pointsToWin: 20,
+  deciderPoints: 15,
+  matchDurationMin: 35,
 };
 
 export const FIVB_BEST_OF_FIVE: Ruleset = {
   ...CLASSIFICATORY_BEST_OF_THREE,
   name: "FIVB mejor de 5",
   bestOf: 5,
+  matchDurationMin: 75,
+  restBetweenMatchesMin: 45,
+};
+
+export const SINGLE_SET_RULESET: Ruleset = {
+  name: "Set único",
+  bestOf: 1,
+  pointsToWin: 25,
+  deciderPoints: 25,
+  winBy: 2,
+  pointCap: null,
   matchPoints: {
-    winWithoutDecider: 3,
+    winWithoutDecider: 2,
     winByDecider: 2,
-    lossByDecider: 1,
+    lossByDecider: 0,
     lossStraight: 0,
-    walkoverWin: 3,
+    walkoverWin: 2,
     walkoverLoss: 0,
   },
+  tiebreakers: ["match_points", "point_diff", "point_ratio", "head_to_head", "draw"],
+  matchDurationMin: 25,
+  restBetweenMatchesMin: 20,
+  disqualificationPolicy: "keep_previous",
 };
+
+export const RULESET_TEMPLATES: readonly Ruleset[] = [
+  CLASSIFICATORY_BEST_OF_THREE,
+  REDUCED_BEST_OF_THREE,
+  FIVB_BEST_OF_FIVE,
+  SINGLE_SET_RULESET,
+];
 

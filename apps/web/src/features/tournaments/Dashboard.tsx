@@ -1,14 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { t } from "../../i18n";
 import { supabase } from "../../lib/supabase";
 import OrganizationMembers from "../auth/OrganizationMembers";
-import GroupDraw from "./GroupDraw";
+import AuditAndSettings from "./AuditAndSettings";
+import AwardsAndExports from "./AwardsAndExports";
+import PhasesAndDraw from "./PhasesAndDraw";
+import ScheduleManager from "./ScheduleManager";
+import ScoringDesk from "./ScoringDesk";
+import StandingsAndBrackets from "./StandingsAndBrackets";
 import TeamManagement from "./TeamManagement";
 import TournamentWizard, { type TournamentCreated } from "./TournamentWizard";
+import type { TournamentRecord } from "./types";
 
 type Organization = { id: string; name: string; slug: string; role: string };
-type Tournament = TournamentCreated;
+type Tournament = TournamentRecord;
 type Props = { userId: string; email: string; onSignOut: () => Promise<void> };
-type TournamentTab = "summary" | "teams" | "groups";
+type TournamentTab = "summary" | "teams" | "phases" | "schedule" | "scoring" | "standings" | "awards" | "settings";
 
 function slugify(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
@@ -16,7 +23,7 @@ function slugify(value: string): string {
 }
 
 function statusName(status: string): string {
-  return ({ draft: "Borrador", registration: "Inscripciones", scheduled: "Programado", in_progress: "En juego", finished: "Finalizado", archived: "Archivado" } as Record<string, string>)[status] ?? status;
+  return t(`statuses.${status}`, status);
 }
 
 export default function Dashboard({ userId, email, onSignOut }: Props) {
@@ -59,7 +66,7 @@ export default function Dashboard({ userId, email, onSignOut }: Props) {
     async function loadTournaments() {
       if (!supabase || !selectedOrgId) { setTournaments([]); return; }
       const { data, error: queryError } = await supabase.from("tournaments")
-        .select("id, name, category, gender, city, start_date, status, settings")
+        .select("*")
         .eq("org_id", selectedOrgId).order("created_at", { ascending: false });
       if (!active) return;
       if (queryError) setError(queryError.message);
@@ -96,9 +103,14 @@ export default function Dashboard({ userId, email, onSignOut }: Props) {
     setNotice("Torneo creado en borrador.");
   }
 
+  function onTournamentUpdated(updated: Tournament) {
+    setTournaments((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+  }
+
   const currentOrg = organizations.find((org) => org.id === selectedOrgId);
   const selectedTournament = tournaments.find((tournament) => tournament.id === selectedTournamentId);
   const canManage = currentOrg?.role === "owner" || currentOrg?.role === "organizer";
+  const canScore = canManage || currentOrg?.role === "scorer";
 
   return (
     <main className="workspace-shell">
@@ -149,22 +161,32 @@ export default function Dashboard({ userId, email, onSignOut }: Props) {
               <nav className="tournament-tabs" aria-label="Secciones del torneo">
                 <button className={activeTab === "summary" ? "active" : ""} onClick={() => setActiveTab("summary")}>Resumen</button>
                 <button className={activeTab === "teams" ? "active" : ""} onClick={() => setActiveTab("teams")}>Equipos</button>
-                <button className={activeTab === "groups" ? "active" : ""} onClick={() => setActiveTab("groups")}>Grupos</button>
+                <button className={activeTab === "phases" ? "active" : ""} onClick={() => setActiveTab("phases")}>Fases y sorteo</button>
+                <button className={activeTab === "schedule" ? "active" : ""} onClick={() => setActiveTab("schedule")}>Calendario</button>
+                <button className={activeTab === "scoring" ? "active" : ""} onClick={() => setActiveTab("scoring")}>Mesa de control</button>
+                <button className={activeTab === "standings" ? "active" : ""} onClick={() => setActiveTab("standings")}>Tablas y llaves</button>
+                <button className={activeTab === "awards" ? "active" : ""} onClick={() => setActiveTab("awards")}>Premios y exportar</button>
+                <button className={activeTab === "settings" ? "active" : ""} onClick={() => setActiveTab("settings")}>Auditoría y ajustes</button>
               </nav>
-              {activeTab === "summary" && <TournamentSummary tournament={selectedTournament} onGoTeams={() => setActiveTab("teams")} />}
-              {activeTab === "teams" && <TeamManagement tournamentId={selectedTournament.id} organizationId={selectedOrgId} canManage={canManage} maxPlayers={Number((selectedTournament.settings as { registration?: { maxPlayersPerTeam?: number } } | null)?.registration?.maxPlayersPerTeam ?? 12)} />}
-              {activeTab === "groups" && <GroupDraw tournamentId={selectedTournament.id} canManage={canManage} />}
+              {activeTab === "summary" && <TournamentSummary tournament={selectedTournament} onGoTeams={() => setActiveTab("teams")} onGoScoring={() => setActiveTab("scoring")} />}
+              {activeTab === "teams" && <TeamManagement tournament={selectedTournament} organizationId={selectedOrgId} canManage={canManage} maxPlayers={Number((selectedTournament.settings as { registration?: { maxPlayersPerTeam?: number } } | null)?.registration?.maxPlayersPerTeam ?? 12)} />}
+              {activeTab === "phases" && <PhasesAndDraw tournament={selectedTournament} canManage={canManage} />}
+              {activeTab === "schedule" && <ScheduleManager tournament={selectedTournament} canManage={canManage} />}
+              {activeTab === "scoring" && <ScoringDesk tournament={selectedTournament} canScore={canScore} canManage={canManage} />}
+              {activeTab === "standings" && <StandingsAndBrackets tournament={selectedTournament} />}
+              {activeTab === "awards" && <AwardsAndExports tournament={selectedTournament} canManage={canManage} />}
+              {activeTab === "settings" && <AuditAndSettings tournament={selectedTournament} organizationId={selectedOrgId} canManage={canManage} onUpdated={onTournamentUpdated} />}
               {currentOrg && <OrganizationMembers organizationId={currentOrg.id} role={currentOrg.role} />}
             </section>
           )}
         </>
       )}
-      {wizardOpen && currentOrg && <TournamentWizard organizationId={currentOrg.id} onClose={() => setWizardOpen(false)} onCreated={onTournamentCreated} />}
+      {wizardOpen && currentOrg && <TournamentWizard organizationId={currentOrg.id} existingTournaments={tournaments} onClose={() => setWizardOpen(false)} onCreated={onTournamentCreated} />}
     </main>
   );
 }
 
-function TournamentSummary({ tournament, onGoTeams }: { tournament: Tournament; onGoTeams: () => void }) {
+function TournamentSummary({ tournament, onGoTeams, onGoScoring }: { tournament: Tournament; onGoTeams: () => void; onGoScoring: () => void }) {
   const settings = tournament.settings as { venues?: { name: string; city: string; address: string; courts: number }[]; registration?: { maxTeams?: number; maxPlayersPerTeam?: number; closesAt?: string | null; rosterEditDeadline?: string | null; fee?: number; allowOnlineRegistration?: boolean } } | null;
   const venues = settings?.venues ?? [];
   const registration = settings?.registration;
@@ -172,6 +194,6 @@ function TournamentSummary({ tournament, onGoTeams }: { tournament: Tournament; 
     <div className="tournament-summary-hero"><div><p className="eyebrow">CONFIGURACIÓN DEL TORNEO</p><h2>{tournament.name}</h2><p>{tournament.category} · {tournament.start_date || "Fechas por definir"}</p></div><span className="status-pill">{statusName(tournament.status)}</span></div>
     <div className="summary-metrics"><article><small>SEDES</small><strong>{venues.length}</strong></article><article><small>CANCHAS</small><strong>{venues.reduce((sum, venue) => sum + venue.courts, 0)}</strong></article><article><small>CUPO DE EQUIPOS</small><strong>{registration?.maxTeams ?? "Sin cupo"}</strong></article><article><small>PLANTILLA</small><strong>Hasta {registration?.maxPlayersPerTeam ?? 12}</strong></article></div>
     <div className="summary-panels"><section className="panel summary-panel"><div className="panel-heading"><div><p className="eyebrow">INFRAESTRUCTURA</p><h3>Sedes y canchas</h3></div></div>{venues.map((venue, index) => <div className="summary-venue" key={`${venue.name}-${index}`}><span className="venue-mini-icon">{index + 1}</span><div><strong>{venue.name}</strong><small>{venue.city || "Ciudad por definir"}{venue.address ? ` · ${venue.address}` : ""}</small></div><b>{venue.courts} canchas</b></div>)}</section>
-      <section className="panel summary-panel"><p className="eyebrow">INSCRIPCIÓN</p><h3>{registration?.allowOnlineRegistration ? "Enlace para entrenadores" : "Alta manual"}</h3><p>{registration?.allowOnlineRegistration ? "Los equipos podrán registrarse y editar su plantilla hasta la fecha límite." : "El organizador cargará los equipos y sus plantillas."}</p><div className="summary-deadline"><span>Edición de plantillas</span><strong>{registration?.rosterEditDeadline ? new Date(registration.rosterEditDeadline).toLocaleString() : "Fecha límite por definir"}</strong></div><div className="summary-deadline"><span>Cuota por equipo</span><strong>{registration?.fee ? `$${registration.fee.toFixed(2)}` : "Por definir"}</strong></div><button className="secondary-button" type="button" onClick={onGoTeams}>Ir a equipos <span aria-hidden="true">→</span></button></section></div>
+      <section className="panel summary-panel"><p className="eyebrow">INSCRIPCIÓN Y OPERACIÓN</p><h3>{registration?.allowOnlineRegistration ? "Enlace para entrenadores" : "Alta manual"}</h3><p>{registration?.allowOnlineRegistration ? "Los equipos podrán registrarse, subir comprobantes y editar su plantilla hasta la fecha límite." : "El organizador cargará los equipos y sus plantillas."}</p><div className="summary-deadline"><span>Edición de plantillas</span><strong>{registration?.rosterEditDeadline ? new Date(registration.rosterEditDeadline).toLocaleString() : "Fecha límite por definir"}</strong></div><div className="summary-deadline"><span>Cuota por equipo</span><strong>{registration?.fee ? `$${registration.fee.toFixed(2)}` : "Por definir"}</strong></div><div className="inline-actions" style={{ marginTop: 9 }}><button className="secondary-button" type="button" onClick={onGoTeams}>Ir a equipos →</button><button className="secondary-button" type="button" onClick={onGoScoring}>Mesa de control →</button></div></section></div>
   </>;
 }

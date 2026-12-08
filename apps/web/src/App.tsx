@@ -1,11 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
+import CoachPortal from "./features/tournaments/CoachPortal";
 import Dashboard from "./features/tournaments/Dashboard";
+import PublicTournamentView from "./features/tournaments/PublicTournamentView";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  const coachToken = params.get("coach")?.trim();
+  const publicSlug = params.get("torneo")?.trim();
+  const initialTv = params.get("tv") === "1";
+
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [loading, setLoading] = useState(isSupabaseConfigured && !coachToken && !publicSlug);
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -14,14 +21,17 @@ export default function App() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || coachToken || publicSlug) return;
     let active = true;
     void supabase.auth.getSession().then(({ data }) => {
       if (active) { setSession(data.session); setLoading(false); }
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
     return () => { active = false; listener.subscription.unsubscribe(); };
-  }, []);
+  }, [coachToken, publicSlug]);
+
+  if (coachToken) return <CoachPortal token={coachToken} />;
+  if (publicSlug) return <PublicTournamentView slug={publicSlug} initialTv={initialTv} />;
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +51,7 @@ export default function App() {
   }
 
   if (!isSupabaseConfigured) {
-    return <main className="auth-shell"><Brand /><section className="auth-card setup-card"><p className="eyebrow"><span className="eyebrow-dot" /> CONFIGURACIÓN DEL PROYECTO</p><h1>Conecta tu<br /><span>cancha.</span></h1><p>El acceso al espacio de organización se habilita al conectar Supabase.</p><ol><li>Crea un proyecto de Supabase.</li><li>Copia <code>apps/web/.env.example</code> a <code>apps/web/.env.local</code>.</li><li>Completa la URL y la clave pública del proyecto.</li><li>Aplica la migración incluida en <code>supabase/migrations</code>.</li></ol></section></main>;
+    return <main className="auth-shell"><Brand /><section className="auth-card setup-card"><p className="eyebrow"><span className="eyebrow-dot" /> CONFIGURACIÓN DEL PROYECTO</p><h1>Conecta tu<br /><span>cancha.</span></h1><p>El acceso al espacio de organización se habilita al conectar Supabase.</p><ol><li>Crea un proyecto de Supabase.</li><li>Copia <code>apps/web/.env.example</code> a <code>apps/web/.env.local</code>.</li><li>Completa la URL y la clave pública del proyecto.</li><li>Aplica las migraciones incluidas en <code>supabase/migrations</code>.</li></ol></section></main>;
   }
   if (loading) return <main className="auth-shell"><Brand /><div className="loading-card">Preparando tu espacio…</div></main>;
   if (session) return <Dashboard userId={session.user.id} email={session.user.email ?? ""} onSignOut={signOut} />;

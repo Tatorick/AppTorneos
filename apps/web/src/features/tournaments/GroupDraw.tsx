@@ -4,7 +4,7 @@ import { supabase } from "../../lib/supabase";
 
 type Registration = { id: string; team_id: string; strength: number | null; status: string };
 type Team = { id: string; name: string; club: string | null };
-type Props = { tournamentId: string; canManage: boolean };
+type Props = { tournamentId: string; canManage: boolean; onSaved?: () => void };
 
 function evaluateGroups(groups: DrawnGroup[], seed: number): GroupDrawResult {
   const clubs = new Map<string, { groupName: string; ids: string[] }[]>();
@@ -23,7 +23,7 @@ function evaluateGroups(groups: DrawnGroup[], seed: number): GroupDrawResult {
   return { seed, groups, clubConflicts, equityIndex: Math.max(0, Math.round(100 - (deviation / 2) * 100)) };
 }
 
-export default function GroupDraw({ tournamentId, canManage }: Props) {
+export default function GroupDraw({ tournamentId, canManage, onSaved }: Props) {
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [draw, setDraw] = useState<GroupDrawResult | null>(null);
@@ -113,7 +113,7 @@ export default function GroupDraw({ tournamentId, canManage }: Props) {
       p_assignments: assignments,
     });
     if (saveError) setError(saveError.code === "PGRST202" ? "Aplica la migración de grupos en Supabase para guardar el sorteo." : saveError.message);
-    else { setIsSaved(true); setNotice("Grupos guardados. La semilla quedó registrada para reproducir el sorteo."); }
+    else { setIsSaved(true); setNotice("Grupos guardados. La semilla quedó registrada para reproducir el sorteo."); onSaved?.(); }
     setSaving(false);
   }
 

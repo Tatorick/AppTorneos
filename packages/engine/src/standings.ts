@@ -11,8 +11,8 @@ export interface StandingMatch {
   homeTeamId: TeamId;
   awayTeamId: TeamId;
   sets: readonly SetScore[];
-  /** Walkovers carry a winner but do not add set or point ratios. */
-  resultType?: "played" | "walkover";
+  /** Walkovers, retirements, and disqualifications carry a winner; walkovers do not alter set or point ratios. */
+  resultType?: "played" | "walkover" | "retired" | "disqualified";
   winnerTeamId?: TeamId;
 }
 
@@ -97,7 +97,7 @@ function addMatch(
   loser.matchesPlayed += 1;
   loser.matchesLost += 1;
 
-  if (match.resultType === "walkover") {
+  if (match.resultType === "walkover" || ((match.resultType === "retired" || match.resultType === "disqualified") && match.sets.length === 0)) {
     winner.matchPoints += rules.matchPoints.walkoverWin;
     loser.matchPoints += rules.matchPoints.walkoverLoss;
     return;
@@ -122,6 +122,12 @@ function addMatch(
     away.setsLost += homeSets;
   }
 
+  if (match.resultType === "retired" || match.resultType === "disqualified") {
+    winner.matchPoints += rules.matchPoints.walkoverWin;
+    loser.matchPoints += rules.matchPoints.walkoverLoss;
+    return;
+  }
+
   const points = awardMatchPoints(homeSets, awaySets, rules);
   winner.matchPoints += points.winner;
   loser.matchPoints += points.loser;
@@ -141,9 +147,9 @@ function validateInput(teams: readonly StandingTeam[], matches: readonly Standin
     if (match.homeTeamId === match.awayTeamId) throw new Error(`El partido '${match.id}' enfrenta al equipo consigo mismo.`);
     if (!ids.has(match.homeTeamId) || !ids.has(match.awayTeamId)) throw new Error(`El partido '${match.id}' contiene un equipo desconocido.`);
     const resultType = match.resultType ?? "played";
-    if (resultType === "walkover") {
+    if (resultType === "walkover" || resultType === "retired" || resultType === "disqualified") {
       if (match.winnerTeamId !== match.homeTeamId && match.winnerTeamId !== match.awayTeamId) {
-        throw new Error(`El W.O. '${match.id}' debe indicar un ganador participante.`);
+        throw new Error(`El resultado '${match.id}' debe indicar un ganador participante.`);
       }
     } else {
       const result = validateMatch(match.sets, rules);
@@ -154,16 +160,34 @@ function validateInput(teams: readonly StandingTeam[], matches: readonly Standin
   }
 }
 
+function resolveMatchWinnerId(match: StandingMatch, rules: Ruleset): TeamId {
+  const resultType = match.resultType ?? "played";
+  if (resultType === "walkover" || resultType === "retired" || resultType === "disqualified") {
+    return match.winnerTeamId!;
+  }
+  const result = validateMatch(match.sets, rules) as { valid: true; winner: "home" | "away" };
+  return result.winner === "home" ? match.homeTeamId : match.awayTeamId;
+}
+
+function activeMatchesForStandings(matches: readonly StandingMatch[], rules: Ruleset): StandingMatch[] {
+  if (rules.disqualificationPolicy !== "void_all") return [...matches];
+  const disqualifiedTeams = new Set<TeamId>();
+  for (const match of matches) {
+    if (match.resultType === "disqualified" && match.winnerTeamId) {
+      const loser = match.winnerTeamId === match.homeTeamId ? match.awayTeamId : match.homeTeamId;
+      disqualifiedTeams.add(loser);
+    }
+  }
+  if (disqualifiedTeams.size === 0) return [...matches];
+  return matches.filter((match) => !disqualifiedTeams.has(match.homeTeamId) && !disqualifiedTeams.has(match.awayTeamId));
+}
+
 function buildMiniTotals(teamIds: readonly TeamId[], matches: readonly StandingMatch[], rules: Ruleset): Map<TeamId, Totals> {
   const included = new Set(teamIds);
   const mini = new Map<TeamId, Totals>(teamIds.map((id) => [id, emptyTotals()] as const));
   for (const match of matches) {
     if (!included.has(match.homeTeamId) || !included.has(match.awayTeamId)) continue;
-    const winnerId = match.resultType === "walkover"
-      ? match.winnerTeamId!
-      : (validateMatch(match.sets, rules) as { valid: true; winner: "home" | "away" }).winner === "home"
-        ? match.homeTeamId
-        : match.awayTeamId;
+    const winnerId = resolveMatchWinnerId(match, rules);
     addMatch(mini, match, winnerId, rules, true);
   }
   return mini;
@@ -223,18 +247,15 @@ export function calculateStandings(
   rules: Ruleset,
 ): TeamStanding[] {
   validateInput(teams, matches, rules);
+  const effectiveMatches = activeMatchesForStandings(matches, rules);
   const totals = new Map<TeamId, Totals>(teams.map((team) => [team.id, emptyTotals()] as const));
-  for (const match of matches) {
-    const winnerId = match.resultType === "walkover"
-      ? match.winnerTeamId!
-      : (validateMatch(match.sets, rules) as { valid: true; winner: "home" | "away" }).winner === "home"
-        ? match.homeTeamId
-        : match.awayTeamId;
+  for (const match of effectiveMatches) {
+    const winnerId = resolveMatchWinnerId(match, rules);
     addMatch(totals, match, winnerId, rules, true);
   }
 
   const inputOrder = new Map<TeamId, number>(teams.map((team, index) => [team.id, index] as const));
-  const ranks = rankBlock(teams.map((team) => team.id), rules.tiebreakers, 0, totals, matches, rules)
+  const ranks = rankBlock(teams.map((team) => team.id), rules.tiebreakers, 0, totals, effectiveMatches, rules)
     .map((block) => block.sort((a, b) => inputOrder.get(a.id)! - inputOrder.get(b.id)!));
 
   const standings: TeamStanding[] = [];
@@ -247,4 +268,94 @@ export function calculateStandings(
     position += block.length;
   }
   return standings;
+}
+
+export interface CrossGroupInput {
+  groupId: string;
+  groupName: string;
+  teams: readonly StandingTeam[];
+  matches: readonly StandingMatch[];
+}
+
+export interface CrossGroupStanding extends TeamStanding {
+  groupId: string;
+  groupName: string;
+  groupPosition: number;
+}
+
+/**
+ * Compares teams across multiple groups for a given group position (e.g. best 3rd-place finishers).
+ * When groups differ in size, matches against the bottom-ranked teams of larger groups are excluded.
+ */
+export function compareCrossGroupStandings(
+  groups: readonly CrossGroupInput[],
+  targetGroupPosition: number,
+  rules: Ruleset,
+): CrossGroupStanding[] {
+  if (groups.length === 0) return [];
+  const minGroupSize = Math.min(...groups.map((group) => group.teams.length));
+  const candidates: Array<{ team: StandingTeam; groupId: string; groupName: string; groupPosition: number; totals: Totals }> = [];
+
+  for (const group of groups) {
+    const fullTable = calculateStandings(group.teams, group.matches, rules);
+    const targetRow = fullTable.find((row) => row.position === targetGroupPosition);
+    if (!targetRow) continue;
+
+    const excess = Math.max(0, group.teams.length - minGroupSize);
+    const excludedIds = new Set(fullTable.slice(fullTable.length - excess).map((row) => row.teamId));
+    const trimmedTeams = group.teams.filter((team) => !excludedIds.has(team.id));
+    const trimmedMatches = activeMatchesForStandings(
+      group.matches.filter((match) => !excludedIds.has(match.homeTeamId) && !excludedIds.has(match.awayTeamId)),
+      rules,
+    );
+
+    const totalsMap = new Map<TeamId, Totals>(trimmedTeams.map((team) => [team.id, emptyTotals()] as const));
+    for (const match of trimmedMatches) {
+      addMatch(totalsMap, match, resolveMatchWinnerId(match, rules), rules, true);
+    }
+
+    const team = group.teams.find((item) => item.id === targetRow.teamId)!;
+    const normalizedTotals = totalsMap.get(targetRow.teamId) ?? {
+      matchesPlayed: targetRow.matchesPlayed,
+      matchesWon: targetRow.matchesWon,
+      matchesLost: targetRow.matchesLost,
+      setsWon: targetRow.setsWon,
+      setsLost: targetRow.setsLost,
+      pointsWon: targetRow.pointsWon,
+      pointsLost: targetRow.pointsLost,
+      matchPoints: targetRow.matchPoints,
+    };
+    candidates.push({
+      team,
+      groupId: group.groupId,
+      groupName: group.groupName,
+      groupPosition: targetRow.position,
+      totals: normalizedTotals,
+    });
+  }
+
+  if (candidates.length === 0) return [];
+  const totalsById = new Map<TeamId, Totals>(candidates.map((item) => [item.team.id, item.totals] as const));
+  const crossCriteria = rules.tiebreakers.filter((criterion) => criterion !== "head_to_head");
+  const ranks = rankBlock(candidates.map((item) => item.team.id), crossCriteria, 0, totalsById, [], rules);
+
+  const result: CrossGroupStanding[] = [];
+  let position = 1;
+  for (const block of ranks) {
+    for (const item of block) {
+      const candidate = candidates.find((entry) => entry.team.id === item.id)!;
+      result.push({
+        teamId: candidate.team.id,
+        teamName: candidate.team.name,
+        groupId: candidate.groupId,
+        groupName: candidate.groupName,
+        groupPosition: candidate.groupPosition,
+        position,
+        ...candidate.totals,
+        decidedBy: block.length > 1 ? null : item.decidedBy,
+      });
+    }
+    position += block.length;
+  }
+  return result;
 }

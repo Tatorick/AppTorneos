@@ -1,43 +1,34 @@
 # Cancha · Gestión de torneos de voleibol
 
-Aplicación web progresiva para organizar torneos de voleibol. La lógica del torneo vive en `packages/engine` como TypeScript independiente de la interfaz y del backend.
+Aplicación web progresiva (PWA) para organizar torneos de voleibol bajo reglamento FIVB configurable, desde torneos rápidos de 4 equipos hasta copas de 50+ equipos con múltiples fases, sedes y canchas.
 
-## Estructura actual
+## Estructura del proyecto
 
-- `apps/web`: acceso por correo, dashboard por organización, asistente de torneo por pasos, gestión de equipos/plantillas, calificación de nivel y propuesta de grupos.
-- `packages/engine`: reglamentos tipados, round-robin, tablas con desempates configurables, llaves de eliminación directa, byes, validación de resultados y sorteo equilibrado de grupos.
-- `supabase/migrations`: esquema base, restricciones entre torneos y políticas de acceso por organización; la segunda migración añade operaciones seguras para equipos, roles y persistencia del sorteo.
-- `plan-app-torneos-voleibol.md`: definición funcional de referencia.
+- `packages/engine`: lógica pura en TypeScript sin dependencias de UI ni base de datos:
+  - `ruleset.ts`: plantillas FIVB mejor de 5, clasificatorio mejor de 3, reducido a 20 pts, set único y reglas personalizadas.
+  - `roundRobin.ts` y `bracket.ts`: generación de jornadas (1 o 2 vueltas) y llaves de eliminación directa con byes, siembra y 3.º lugar.
+  - `matchValidation.ts` y `standings.ts`: validación FIVB por set/partido, recálculo dinámico de tablas, W.O./retiros/descalificaciones, minitablas `head_to_head` y comparación entre grupos de distinto tamaño.
+  - `groupDraw.ts`: sorteo equilibrado por niveles (1–5) con separación de clubes/países y semilla reproducible.
+  - `advancement.ts`, `formatAdvisor.ts`, `scheduler.ts`, `awards.ts`: clasificación encadenada (copas Oro/Plata/Bronce), asistente de duración (35/40/45 min), programación automática con detección de conflictos y Equipo Ideal FIVB.
+- `apps/web`: interfaz PWA en React + Vite + TypeScript:
+  - Panel de organización, asistente de creación (con duplicado y asistente de formato), gestión dual de equipos (alta manual + importación Excel/CSV + enlaces privados con QR para entrenadores), validación de edades/documentos y pagos/comprobantes.
+  - Fases encadenadas, sorteo de grupos, calendario por cancha con drag & drop y desplazamiento masivo, mesa de control mobile-first con cola offline en IndexedDB y foto de planilla.
+  - Tablas, llaves, ranking de premios y Equipo Ideal, exportaciones (PDF incl. planilla Nivel 1.5 pre-llenada, Excel completo, tarjeta PNG para WhatsApp), visor de auditoría y ajustes de identidad visual.
+  - Portal público del entrenador (`?coach=<token>`) y Vista Pública en tiempo real (`?torneo=<slug>`, modo TV `&tv=1`).
+- `supabase/migrations`:
+  - `20261207000100_initial_mvp.sql`: esquema base y RLS estricto.
+  - `20261208000100_team_management_and_roles.sql`: registro manual, roles y persistencia de grupos.
+  - `20261209000100_complete_tournament_system.sql`: fases/copas, calendario, bloques, mesa de control (`scorer`), fotos de planilla, premios, portal del entrenador con hash de token, pagos/documentos privados, vista pública sin datos de menores y Realtime.
 
 ## Desarrollo local
 
-Requiere Node.js 20 o posterior. Instala dependencias en la raíz y levanta la interfaz:
+Requiere Node.js 20 o posterior:
 
 ```sh
 npm install
 npm run dev
 ```
 
-Para conectar una instancia, copia `apps/web/.env.example` a `apps/web/.env.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con los valores públicos del proyecto. Nunca uses `service_role` en el navegador.
-
-Comprueba el acceso a las columnas principales de las tablas configuradas con `npm run check:supabase`. El chequeo usa solo solicitudes GET y no muestra la clave.
-
-El esquema base está aplicado en el proyecto remoto. Para habilitar la inscripción manual, roles de organización y guardar grupos, ejecuta `supabase/migrations/20261208000100_team_management_and_roles.sql` desde el SQL Editor de Supabase. La app muestra un error claro si el proyecto remoto aún no tiene las funciones RPC de esta migración.
-
-El asistente guarda varias sedes y su cantidad de canchas en `tournaments.settings`, junto con cupos, máximo editable de jugadores, fechas y las instrucciones de pago. En esta etapa, esas instrucciones son informativas: el portal público para entrenadores, los enlaces revocables para editar sin cuenta y la carga privada de comprobantes todavía deben implementarse antes de abrir inscripciones externas.
-
-La pestaña de grupos propone una distribución reproducible usando la calificación de 1 a 5 del organizador e intenta separar equipos del mismo club. El organizador puede corregirla antes de guardarla. La base valida que todos los equipos confirmados aparezcan una vez y que no se repitan clubes dentro de un grupo. La seguridad del enlace público de entrenador se implementará con un token aleatorio de alta entropía, guardando solo su hash y limitando su vigencia a la fecha de cierre de plantillas; el enlace podrá revocarse y también servirá como QR.
-
-## Contrato actual del motor
-
-`calculateStandings` recibe equipos, resultados finalizados y un reglamento. Los resultados normales deben incluir todos los sets y un marcador válido. Los W.O. indican el equipo ganador y no afectan cocientes de sets o puntos. La tabla se recalcula desde esos resultados; no mantiene estado persistido.
-
-El sistema conserva posiciones empatadas cuando los criterios configurados no separan a los equipos. `head_to_head` crea una minitabla con los partidos disputados entre los equipos aún empatados.
-
-`singleElimination` genera todas las rondas hasta la final, distribuye semillas y byes, y deja los cruces futuros como referencias al ganador de cada partido. `resolveMatchParticipants` resuelve esas referencias al registrar resultados. El partido por el tercer lugar se puede incluir como opción.
-
-La primera persona que se registra no obtiene permisos globales: al crear una organización recibe el rol `owner` en esa organización. El owner puede asignar roles a cuentas con correo ya confirmado; cada rol queda limitado a su organización.
-
-## Seguridad de datos
-
-Las tablas base no tienen lectura anónima. Los rosters (incluyendo fecha de nacimiento) solo los pueden leer owner y organizer. Una capa de RPC pública y limitada deberá exponer calendario y resultados antes de publicar torneos.
+1. Copia `apps/web/.env.example` a `apps/web/.env.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
+2. Aplica las 3 migraciones de `supabase/migrations/` en orden desde el SQL Editor de Supabase.
+3. Ejecuta `npm test`, `npm run typecheck` y `npm run build` para verificar el motor y la aplicación.
